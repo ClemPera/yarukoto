@@ -337,7 +337,16 @@ describe("footer", () => {
     const dom = loadApp();
     const footer = dom.window.document.querySelector(".page-footer");
     const items = [...footer.children].map((el) => el.textContent.trim());
-    expect(items).toEqual(["history", "settings", "activity", "export", "import", "help", "github"]);
+    expect(items).toEqual([
+      "history",
+      "archive",
+      "settings",
+      "activity",
+      "export",
+      "import",
+      "help",
+      "github",
+    ]);
   });
 });
 

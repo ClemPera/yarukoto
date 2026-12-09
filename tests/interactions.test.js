@@ -231,7 +231,12 @@ describe("import", () => {
     const dom = loadApp();
     const doc = dom.window.document;
     const input = doc.getElementById("import-input");
-    const imported = makeTask({ id: "imp-1", title: "Imported habit" });
+    const imported = makeTask({
+      id: "imp-1",
+      title: "Imported habit",
+      archived: false,
+      archivedAt: null,
+    });
 
     fakeFilePath(input);
     setFiles(input, [backupFile({ version: 1, tasks: [imported] })]);

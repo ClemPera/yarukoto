@@ -60,6 +60,7 @@
 
     <footer class="page-footer">
       <button type="button" class="link-button" id="history-toggle" aria-expanded="false" aria-controls="history-panel">history</button>
+      <button type="button" class="link-button" id="archive-toggle" aria-expanded="false" aria-controls="archive-panel">archive</button>
       <button type="button" class="link-button" id="settings-toggle" aria-expanded="false" aria-controls="settings-panel">settings</button>
       <button type="button" class="link-button" id="activity-toggle" aria-haspopup="dialog" aria-controls="activity-dialog" aria-expanded="false">activity</button>
       <button type="button" class="link-button" id="export-button">export</button>
@@ -94,6 +95,12 @@
       <h3>Completed</h3>
       <ul class="history-list" id="history-today"></ul>
       <p class="empty-note" id="history-empty" hidden>Nothing completed before today.</p>
+    </section>
+
+    <section class="archive-panel" id="archive-panel" hidden>
+      <h2>Archive</h2>
+      <ul class="history-list archive-list" id="archive-list"></ul>
+      <p class="empty-note" id="archive-empty" hidden>Nothing archived.</p>
     </section>
   </main>
 

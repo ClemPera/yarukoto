@@ -123,7 +123,11 @@ export function loadApp({
       };
 
       window.__confirm = confirm;
-      window.confirm = () => window.__confirm;
+      window.__confirmMessages = [];
+      window.confirm = (message) => {
+        window.__confirmMessages.push(message);
+        return window.__confirm;
+      };
       window.__alerts = [];
       window.alert = (message) => window.__alerts.push(message);
 
