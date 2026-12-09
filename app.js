@@ -1,4 +1,5 @@
 const STORAGE_KEY = "yarukoto-data";
+const DATA_VERSION = 2;
 const HISTORY_DAYS = 7;
 const PRIORITY_ORDER = { high: 0, normal: 1, low: 2 };
 const PRIORITY_LABEL = { high: "High", normal: "Normal", low: "Low" };
@@ -67,22 +68,42 @@ const MONTH_NAMES = Array.from({ length: 12 }, (_, i) =>
   new Date(2024, i, 1).toLocaleDateString(undefined, { month: "short" })
 );
 
+function normalizeTask(task) {
+  return { archived: false, archivedAt: null, ...task };
+}
+
+// v2 adds archived/archivedAt; older saves are migrated in place on load
+function normalizeData(parsed, introSeen) {
+  const data = { version: DATA_VERSION, tasks: [], ...parsed };
+  data.version = DATA_VERSION;
+  data.settings = { resetMinutes: 0, theme: "system", introSeen, ...(parsed.settings || {}) };
+  if (Array.isArray(parsed.tasks)) data.tasks = parsed.tasks.map(normalizeTask);
+  return data;
+}
+
 function loadData() {
   const raw = localStorage.getItem(STORAGE_KEY);
   // only a brand new install (nothing saved yet) gets the intro on its own;
   // anyone with existing data is treated as having seen it
-  const fallback = {
-    version: 1,
-    tasks: [],
-    settings: { resetMinutes: 0, theme: "system", introSeen: raw !== null },
-  };
+  const fallback = normalizeData({}, raw !== null);
   if (!raw) return fallback;
+
+  let parsed;
   try {
-    const parsed = JSON.parse(raw);
-    return { ...fallback, ...parsed, settings: { ...fallback.settings, ...parsed.settings } };
+    parsed = JSON.parse(raw);
   } catch {
     return fallback;
   }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return fallback;
+
+  const data = normalizeData(parsed, true);
+  if (parsed.version !== DATA_VERSION) {
+    // a failed write must not lose the data we just read
+    try {
+      saveData(data);
+    } catch {}
+  }
+  return data;
 }
 
 function saveData(data) {
@@ -179,6 +200,8 @@ function addTask(title, type) {
     createdAt: todayStr(),
     completed: false,
     completions: [],
+    archived: false,
+    archivedAt: null,
   });
   justAddedId = id;
   saveData(state);
@@ -261,6 +284,37 @@ function deleteTask(id) {
   render();
 }
 
+// completed one-off tasks are already history, so there is nothing to archive
+function canArchive(task) {
+  return !(task.type === "today" && task.completed);
+}
+
+function confirmDelete(task, permanent = false) {
+  const advice = canArchive(task) ? "\nUse Archive instead if you want to keep it." : "";
+  const message = permanent
+    ? `Delete "${task.title}" permanently?\n\nThis permanently destroys all its history and activity.`
+    : `Delete "${task.title}"?\n\nThis permanently destroys all its history and activity.${advice}`;
+  return confirm(message);
+}
+
+function archiveTask(id) {
+  const task = state.tasks.find((t) => t.id === id);
+  if (!task || !canArchive(task)) return;
+  task.archived = true;
+  task.archivedAt = todayStr();
+  saveData(state);
+  render();
+}
+
+function unarchiveTask(id) {
+  const task = state.tasks.find((t) => t.id === id);
+  if (!task) return;
+  task.archived = false;
+  task.archivedAt = null;
+  saveData(state);
+  render();
+}
+
 function toggleDailyForDate(id, dateStr) {
   const task = state.tasks.find((t) => t.id === id);
   if (!task) return;
@@ -337,7 +391,7 @@ function makeTaskRow(task, { onToggle, onCheck }) {
   del.setAttribute("aria-label", `Delete "${task.title}"`);
   del.textContent = "×";
   del.addEventListener("click", () => {
-    if (!confirm(`Delete "${task.title}"?`)) return;
+    if (!confirmDelete(task)) return;
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
       deleteTask(task.id);
       return;
@@ -346,8 +400,42 @@ function makeTaskRow(task, { onToggle, onCheck }) {
     li.addEventListener("animationend", () => deleteTask(task.id), { once: true });
   });
 
-  li.append(flag, check, title, edit, del);
+  li.append(flag, check, title, edit);
+
+  if (canArchive(task)) {
+    const archive = document.createElement("button");
+    archive.type = "button";
+    archive.className = "task-archive";
+    archive.title = "Archive";
+    archive.setAttribute("aria-label", `Archive "${task.title}"`);
+    archive.append(archiveIcon());
+    archive.addEventListener("click", () => {
+      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        archiveTask(task.id);
+        return;
+      }
+      li.classList.add("row-exit");
+      li.addEventListener("animationend", () => archiveTask(task.id), { once: true });
+    });
+    li.append(archive);
+  }
+
+  li.append(del);
   return li;
+}
+
+function archiveIcon() {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("focusable", "false");
+  ["M3 6h18v4H3z", "M5 10v8h14v-8", "M10 14h4"].forEach((d) => {
+    const path = document.createElementNS(ns, "path");
+    path.setAttribute("d", d);
+    svg.append(path);
+  });
+  return svg;
 }
 
 function makeEditRow(task) {
@@ -456,9 +544,12 @@ function render() {
   renderedDay = today;
   const isDailyDone = (t) => t.completions.includes(today);
   const isTodayDone = (t) => t.completed;
-  const dailyTasks = sortByPriority(state.tasks.filter((t) => t.type === "daily"));
+  const allDaily = state.tasks.filter((t) => t.type === "daily");
+  const dailyTasks = sortByPriority(allDaily.filter((t) => !t.archived));
   const todayTasks = sortByPriority(
-    state.tasks.filter((t) => t.type === "today" && (!t.completed || t.completions.includes(today)))
+    state.tasks.filter(
+      (t) => t.type === "today" && !t.archived && (!t.completed || t.completions.includes(today))
+    )
   );
 
   const dailyList = document.getElementById("daily-list");
@@ -485,6 +576,8 @@ function render() {
   );
 
   renderHistory(dailyTasks);
+  renderArchive();
+  updateActivityVisibility(allDaily);
   refreshActivity();
 
   if (editingId) {
@@ -568,7 +661,52 @@ function renderHistory(dailyTasks) {
     historyList.append(li);
   });
   document.getElementById("history-empty").hidden = completedEarlier.length > 0;
-  updateActivityVisibility(dailyTasks);
+}
+
+function renderArchive() {
+  const list = document.getElementById("archive-list");
+  const archived = state.tasks
+    .filter((t) => t.archived)
+    .sort((a, b) => String(b.archivedAt || "").localeCompare(String(a.archivedAt || "")));
+
+  list.innerHTML = "";
+  archived.forEach((task) => {
+    const li = document.createElement("li");
+    li.dataset.id = task.id;
+
+    const label = document.createElement("span");
+    label.className = "archive-title";
+    label.append(document.createTextNode(task.title));
+    const type = document.createElement("span");
+    type.className = "archive-type";
+    type.textContent = task.type === "daily" ? "daily" : "today";
+    label.append(type);
+
+    const actions = document.createElement("span");
+    actions.className = "archive-actions";
+
+    const restore = document.createElement("button");
+    restore.type = "button";
+    restore.className = "archive-action";
+    restore.textContent = "unarchive";
+    restore.setAttribute("aria-label", `Unarchive "${task.title}"`);
+    restore.addEventListener("click", () => unarchiveTask(task.id));
+
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "archive-action archive-action-danger";
+    del.textContent = "delete";
+    del.setAttribute("aria-label", `Delete "${task.title}" permanently`);
+    del.addEventListener("click", () => {
+      if (confirmDelete(task, true)) deleteTask(task.id);
+    });
+
+    actions.append(restore, del);
+    li.append(label, actions);
+    list.append(li);
+  });
+
+  document.getElementById("archive-empty").hidden = archived.length > 0;
 }
 
 function updateActivityVisibility(dailyTasks) {
@@ -597,7 +735,11 @@ function activityCellInfo(dateStr, dailyTasks, selectedTask) {
     };
   }
 
-  const existing = dailyTasks.filter((t) => t.createdAt <= dateStr);
+  // an archived habit stops counting from the day after it was archived, so
+  // past consistency stays intact without dragging future days down
+  const existing = dailyTasks.filter(
+    (t) => t.createdAt <= dateStr && (!t.archivedAt || dateStr <= t.archivedAt)
+  );
   if (existing.length === 0) return { level: 0, noData: true, title: `${date}\n\nNo habits yet` };
 
   const done = existing.filter((t) => t.completions.includes(dateStr));
@@ -615,7 +757,9 @@ function activityCellInfo(dateStr, dailyTasks, selectedTask) {
 // keep the select in the DOM across renders so choosing a task never loses focus
 function syncActivityFilter(dailyTasks) {
   const select = document.getElementById("activity-filter");
-  const signature = dailyTasks.map((t) => `${t.id}:${t.title}`).join("\n");
+  const signature = dailyTasks
+    .map((t) => `${t.id}:${t.title}:${t.archived ? 1 : 0}`)
+    .join("\n");
 
   if (signature !== activityFilterSignature) {
     select.innerHTML = "";
@@ -626,7 +770,7 @@ function syncActivityFilter(dailyTasks) {
     dailyTasks.forEach((task) => {
       const option = document.createElement("option");
       option.value = task.id;
-      option.textContent = task.title;
+      option.textContent = task.archived ? `${task.title} (archived)` : task.title;
       select.append(option);
     });
     activityFilterSignature = signature;
@@ -1062,6 +1206,7 @@ document.getElementById("add-form").addEventListener("submit", (e) => {
 
 const FOOTER_PANELS = {
   history: { panel: "history-panel", toggle: "history-toggle" },
+  archive: { panel: "archive-panel", toggle: "archive-toggle" },
   settings: { panel: "settings-panel", toggle: "settings-toggle" },
 };
 
@@ -1084,6 +1229,8 @@ function toggleFooterPanel(name) {
 }
 
 document.getElementById("history-toggle").addEventListener("click", () => toggleFooterPanel("history"));
+
+document.getElementById("archive-toggle").addEventListener("click", () => toggleFooterPanel("archive"));
 
 document.getElementById("activity-toggle").addEventListener("click", openActivity);
 
@@ -1207,10 +1354,8 @@ document.getElementById("import-input").addEventListener("change", async (e) => 
     const parsed = JSON.parse(text);
     if (!Array.isArray(parsed.tasks)) throw new Error("invalid file");
     if (!confirm("Replace current tasks with this backup?")) return;
-    state = {
-      ...parsed,
-      settings: { resetMinutes: 0, theme: "system", ...parsed.settings, introSeen: true },
-    };
+    state = normalizeData(parsed, true);
+    state.settings.introSeen = true;
     saveData(state);
     applyTheme();
     render();

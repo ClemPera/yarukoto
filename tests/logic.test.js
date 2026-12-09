@@ -2,12 +2,12 @@ import { loadApp, plain, STORAGE_KEY } from "./helpers/dom.js";
 
 // a brand new install has not seen the intro yet; anyone with saved data has
 const FRESH_INSTALL = {
-  version: 1,
+  version: 2,
   tasks: [],
   settings: { resetMinutes: 0, theme: "system", introSeen: false },
 };
 const EXISTING_INSTALL = {
-  version: 1,
+  version: 2,
   tasks: [],
   settings: { resetMinutes: 0, theme: "system", introSeen: true },
 };
@@ -106,8 +106,20 @@ describe("loadData", () => {
   it("defaults settings when stored data omits them", () => {
     const dom = loadApp({ storage: { tasks: [{ id: "a" }] } });
     const data = plain(dom.window.loadData());
-    expect(data.tasks).toEqual([{ id: "a" }]);
+    expect(data.tasks).toEqual([{ archived: false, archivedAt: null, id: "a" }]);
     expect(data.settings).toEqual({ resetMinutes: 0, theme: "system", introSeen: true });
+  });
+
+  it("upgrades v1 data in place and fills archive defaults", () => {
+    const dom = loadApp({
+      storage: { version: 1, tasks: [{ id: "a", title: "Old" }], settings: { introSeen: true } },
+    });
+    const saved = JSON.parse(dom.window.localStorage.getItem(STORAGE_KEY));
+
+    expect(saved.version).toBe(2);
+    expect(saved.tasks).toEqual([
+      { archived: false, archivedAt: null, id: "a", title: "Old" },
+    ]);
   });
 
   it("preserves a stored resetMinutes", () => {
